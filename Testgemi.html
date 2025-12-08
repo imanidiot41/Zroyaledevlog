@@ -1,0 +1,1498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lane Clash Prototype - Vs AI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1f2937; /* Dark background */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 10vh;
+        }
+        canvas {
+            border: 4px solid #4b5563;
+            background-color: #374151; /* Game arena background */
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -2px rgba(0, 0, 0, 0.5);
+            cursor: crosshair; /* Indicate it's interactive */
+        }
+        .card-button {
+            transition: all 0.1s ease-in-out;
+            width: 100%; /* Ensure flex items fill grid space */
+            position: relative;
+        }
+        .card-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.4);
+        }
+        .card-button:active {
+            transform: translateY(0);
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+        }
+        /* Style for the card overlay when clicked */
+        .card-active {
+            border-bottom-color: #facc15 !important;
+            box-shadow: 0 0 15px #facc15 !important;
+        }
+        /* Style for the cooldown overlay */
+        .card-cooldown-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.7);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            font-size: 1.5rem;
+            font-weight: bold;
+            border-radius: 0.75rem;
+            pointer-events: none; /* Allows click events to pass through */
+            transition: opacity 0.3s;
+        }
+
+        /* Styling for the Deck Selection Modal */
+        .deck-card {
+            cursor: pointer;
+            transition: transform 0.1s, box-shadow 0.3s;
+        }
+        .deck-card.selected {
+            outline: 4px solid #facc15;
+            outline-offset: 2px;
+            box-shadow: 0 0 20px #facc15;
+        }
+        .deck-card:hover {
+            transform: scale(1.05);
+        }
+
+        /* --- Custom Styling for Ancient (Evolution Glow) --- */
+        @keyframes pulse-green {
+            0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+            70% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+        
+        .evo-glow {
+            /* Initial shadow for visibility */
+            box-shadow: 0 0 10px rgba(16, 185, 129, 0.8); 
+            border: 2px solid #10b981;
+            /* Apply pulse animation */
+            animation: pulse-green 2s infinite; 
+        }
+        .evo-glow.selected {
+            /* Keep the green glow and add yellow selection outline */
+            outline: 4px solid #facc15;
+            box-shadow: 0 0 10px #10b981, 0 0 20px #facc15; 
+            animation: none; /* Stop pulsing when selected */
+        }
+    </style>
+</head>
+<body class="p-4">
+
+    <div id="game-container" class="flex flex-col items-center max-w-lg w-full">
+        
+        <div id="scoreboard" class="w-full text-center p-2 mb-4 rounded-lg bg-gray-900 shadow-xl">
+            <div class="text-xs font-semibold text-gray-400 mb-1">Scoreboard</div>
+            <div class="flex justify-center items-center space-x-4">
+                <span class="text-2xl font-extrabold text-green-400" id="player-score">0</span>
+                <span class="text-xl font-bold text-gray-400">vs</span>
+                <span class="text-2xl font-extrabold text-red-400" id="ai-score">0</span>
+            </div>
+        </div>
+
+        <div id="elixir-bar" class="w-full bg-gray-700 rounded-lg p-2 mb-4 flex items-center shadow-lg">
+            <svg class="w-6 h-6 text-yellow-300 mr-2" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
+                <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM7 9a1 1 0 011-1h4a1 1 0 110 2H8a1 1 0 01-1-1zm0 4a1 1 0 011-1h4a1 1 0 110 2H8a1 1 0 01-1-1z" clip-rule="evenodd"></path>
+            </svg>
+            <div class="text-white font-bold mr-4">Elixir:</div>
+            <div class="flex-grow h-4 bg-gray-800 rounded-full overflow-hidden border border-yellow-500">
+                <div id="elixir-fill" class="h-full bg-yellow-500 transition-all duration-300" style="width: 0%;"></div>
+            </div>
+            <span id="elixir-value" class="ml-2 font-bold text-yellow-300">0 / 10</span>
+        </div>
+
+        <canvas id="gameCanvas" width="380" height="600"></canvas>
+        
+        <div id="game-message-modal" class="hidden fixed inset-0 flex items-center justify-center bg-black bg-opacity-70 z-50">
+             <div class="bg-gray-800 p-8 rounded-lg shadow-xl text-center border-t-8 border-yellow-500 max-w-md w-full">
+                 <h2 id="modal-title" class="text-3xl font-bold text-white mb-4"></h2>
+                 <p class="text-gray-400 mb-6 whitespace-pre-wrap text-left" id="modal-text"></p>
+                 <button id="modal-restart-button" class="bg-yellow-500 hover:bg-yellow-600 text-gray-900 font-bold py-2 px-4 rounded transition">
+                     Start Next Game
+                 </button>
+             </div>
+        </div>
+
+        <div id="deck-selection-modal" class="hidden fixed inset-0 flex items-center justify-center bg-black bg-opacity-80 z-50 p-4">
+            <div class="bg-gray-900 p-6 rounded-xl shadow-2xl max-w-xl w-full border-t-8 border-indigo-500">
+                <h2 class="text-3xl font-extrabold text-white mb-2">Build Your Deck</h2>
+                <p class="text-indigo-300 mb-4">Select exactly 4 unique cards to take into battle. You have <span id="deck-count" class="font-bold text-yellow-400">0</span>/4 selected.</p>
+                
+                <div id="deck-card-pool" class="grid grid-cols-3 sm:grid-cols-4 gap-3 max-h-80 overflow-y-auto pr-2"> 
+                    </div>
+
+                <div class="mt-6 flex justify-between items-center">
+                    <p id="deck-error" class="text-red-400 font-medium hidden">Please select exactly 4 cards.</p>
+                    <button id="confirm-deck-button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl transition disabled:opacity-50 disabled:cursor-not-allowed">
+                        Confirm Deck (4/4)
+                    </button>
+                </div>
+            </div>
+        </div>
+        
+        <div id="card-container" class="w-full bg-gray-800 rounded-lg p-3 mt-4 grid grid-cols-3 gap-2 shadow-lg border border-gray-600">
+            </div>
+
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // --- Game Constants (omitted for brevity) ---
+        const GAME_WIDTH = canvas.width;
+        const GAME_HEIGHT = canvas.height;
+        const ELIXIR_RATE = 0.8; 
+        const DEPLOYMENT_LINE_Y = 325; 
+        const WAYPOINT_TOLERANCE_SQ = 10 * 10; 
+        const PULL_RANGE = 70; 
+        
+        // --- Tower/Building Constants (omitted for brevity) ---
+        const KING_TOWER_HP = 3000;
+        const KING_TOWER_DAMAGE = 170; 
+        const KING_TOWER_HITSPEED = 1.0; 
+        const KING_TOWER_RANGE = 110; 
+        const PRINCESS_TOWER_HP = 1500; 
+        const PRINCESS_TOWER_DAMAGE = 170;
+        const PRINCESS_TOWER_HITSPEED = 1.3; 
+        const PRINCESS_TOWER_RANGE = 120; 
+        const TOWER_RADIUS_P = 20; 
+        const TOWER_RADIUS_K = 30; 
+        const PLAYER_TOWER_COLOR = '#10b981'; 
+        const ENEMY_TOWER_COLOR = '#dc2626'; 
+        
+        // Fire Wizard AOE Radius
+        const FIRE_WIZARD_AOE_RADIUS = 35; // Constant for AOE radius
+
+        // --- Game State (omitted for brevity) ---
+        let elixir = 0; 
+        let enemyElixir = 0; 
+        const MAX_ELIXIR = 10;
+        let units = [];
+        let buildings = [];
+        let projectiles = [];
+        let selectedCard = null; 
+        let lastTime = 0;
+        let animationFrameId = null;
+        let aiIntervalId = null; 
+        let playerScore = 0;
+        let aiScore = 0;
+        let isGameOver = false;
+        const cardCooldowns = {};
+        
+        // --- DECK BUILDER STATE ---
+        let playerDeck = []; 
+        let hasDeckSelectionUnlocked = true; // Always unlocked for simplicity
+
+        // --- DOM Elements (omitted for brevity) ---
+        const elixirValueEl = document.getElementById('elixir-value');
+        const elixirFillEl = document.getElementById('elixir-fill');
+        const cardContainer = document.getElementById('card-container');
+        const playerScoreEl = document.getElementById('player-score');
+        const aiScoreEl = document.getElementById('ai-score');
+        const messageModal = document.getElementById('game-message-modal');
+        const modalTitle = document.getElementById('modal-title');
+        const modalText = document.getElementById('modal-text');
+        const modalRestartButton = document.getElementById('modal-restart-button');
+        
+        // Deck Selection Elements
+        const deckSelectionModal = document.getElementById('deck-selection-modal');
+        const deckCardPool = document.getElementById('deck-card-pool');
+        const confirmDeckButton = document.getElementById('confirm-deck-button');
+        const deckCountEl = document.getElementById('deck-count');
+        const deckErrorEl = document.getElementById('deck-error');
+
+
+        // --- Waypoint Constants (omitted for brevity) ---
+        const BRIDGE_LEFT_X = 110;
+        const BRIDGE_RIGHT_X = 270;
+        const BRIDGE_ENTRANCE_Y = 330; 
+        const BRIDGE_EXIT_Y = 270; 
+
+
+        // --- Unit Definitions (ALL CARDS) ---
+        const ALL_CARD_STATS = [
+        // Standard Cooldown: 2000ms (2 seconds)
+        { name: 'Footman', cost: 3, maxHp: 700, damage: 150, hitspeed: 1.2, speed: 50, radius: 12, color: '#60a5fa', attackRange: 5, emoji: '🛡️', id: 'footman', targetPreference: 'all', cooldown: 2000, spawnCount: 1, isAOE: false },
+        { name: 'Spearman', cost: 2, maxHp: 450, damage: 90, hitspeed: 1.0, speed: 55, radius: 10, color: '#14b8a6', attackRange: 5, emoji: '🔱', id: 'spearman', targetPreference: 'all', cooldown: 2000, spawnCount: 1, isAOE: false },
+        { name: 'Knight', cost: 3, maxHp: 600, damage: 120, hitspeed: 1.1, speed: 40, radius: 12, color: '#9333ea', attackRange: 5, emoji: '⚔️', id: 'knight', targetPreference: 'all', cooldown: 2000, spawnCount: 1, isAOE: false },
+        { name: 'Berserker', cost: 4, maxHp: 500, damage: 150, hitspeed: 0.8, speed: 50, radius: 12, color: '#f97316', attackRange: 5, emoji: '🪓', id: 'berserker', targetPreference: 'all', cooldown: 2000, spawnCount: 1, isAOE: false },
+        
+        // Tier 2
+        { name: 'War Golem', cost: 7, maxHp: 2200, damage: 300, hitspeed: 2.0, speed: 20, radius: 20, color: '#78716c', attackRange: 5, emoji: '🪨', id: 'golem', targetPreference: 'buildings', cooldown: 2000, spawnCount: 1, isAOE: false },
+        
+        { 
+            name: 'Fire Wizard',
+            cost: 3,
+            maxHp: 400,
+            damage: 250,
+            hitspeed: 2.0,
+            speed: 45,
+            radius: 10,
+            color: '#f59e0b',
+            attackRange: 100,
+            emoji: '🔥',
+            id: 'wizard',
+            targetPreference: 'all',
+            cooldown: 2000,
+            spawnCount: 1,
+            isAOE: true,
+            aoeRadius: FIRE_WIZARD_AOE_RADIUS
+        },
+
+        // Skeleton Cards
+        { name: 'Skeletons', cost: 1, maxHp: 120, damage: 55, hitspeed: 1.0, speed: 60, radius: 8, color: '#f3f4f6', attackRange: 5, emoji: '💀', id: 'skeleton', targetPreference: 'all', cooldown: 2000, spawnCount: 3, isAOE: false },
+        { name: 'Ancient Skeleton', cost: 3, maxHp: 650, damage: 180, hitspeed: 1.1, speed: 40, radius: 15, color: '#4b5563', attackRange: 5, emoji: '🛡️💀', id: 'ancient-skeleton', targetPreference: 'all', cooldown: 2000, spawnCount: 1, isAncient: true, isAOE: false },
+
+        // Ancient Fire Wizard
+        { 
+            name: 'Ancient Fire Wizard',
+            cost: 4,
+            maxHp: 500,
+            damage: 200,
+            hitspeed: 1.8,
+            speed: 45,
+            radius: 10,
+            color: '#ef4444',
+            attackRange: 125,
+            emoji: '🔥🛡️',
+            id: 'ancient-fire-wizard',
+            targetPreference: 'all',
+            cooldown: 2000,
+            spawnCount: 1,
+            isAOE: true,
+            aoeRadius: 40,
+            isAncient: true,
+            hasShield: true,
+            initialShieldHP: 150,
+            shieldDurationMS: 3000
+        },
+
+        // ⭐ NEW CARD: Royal Recruits
+        {
+            name: 'Royal Recruits',
+            cost: 7,
+            maxHp: 1350,
+            damage: 180,
+            hitspeed: 1.2,
+            speed: 50,
+            radius: 12,
+            color: '#c084fc',
+            attackRange: 25,
+            emoji: '🛡️🪖',
+            id: 'royal-recruits',
+            targetPreference: 'all',
+            cooldown: 2000,
+            spawnCount: 8,
+            isAOE: false
+        },
+
+        // 1️⃣ Shadow Assassin
+        {
+            name: 'Shadow Assassin',
+            cost: 4,
+            maxHp: 350,
+            damage: 300,
+            hitspeed: 0.9,
+            speed: 80,
+            radius: 10,
+            color: '#1f2937',
+            attackRange: 10,
+            emoji: '🗡️🌑',
+            id: 'shadow-assassin',
+            targetPreference: 'all',
+            cooldown: 2000,
+            spawnCount: 1,
+            isAOE: false,
+            stealth: true,
+            stealthDurationMS: 2000
+        },
+
+        // 2️⃣ Luminous Sprite
+        {
+            name: 'Luminous Sprite',
+            cost: 3,
+            maxHp: 300,
+            damage: 120,
+            hitspeed: 0.8,
+            speed: 75,
+            radius: 10,
+            color: '#fcd34d',
+            attackRange: 90,
+            emoji: '✨🧚',
+            id: 'luminous-sprite',
+            targetPreference: 'all',
+            cooldown: 2000,
+            spawnCount: 1,
+            isAOE: true,
+            aoeRadius: 20,
+            healAllies: true,
+            healAmount: 50
+        },
+
+        // 3️⃣ Iron Fang Wolf
+        {
+            name: 'Iron Fang Wolf',
+            cost: 5,
+            maxHp: 900,
+            damage: 180,
+            hitspeed: 1.1,
+            speed: 60,
+            radius: 12,
+            color: '#dc2626',
+            attackRange: 15,
+            emoji: '🐺⚔️',
+            id: 'iron-fang-wolf',
+            targetPreference: 'all',
+            cooldown: 2000,
+            spawnCount: 1,
+            isAOE: false,
+            biteBoost: true,
+            maxBoost: 2
+        },
+
+        // 4️⃣ Obsidian Sentinel
+        {
+            name: 'Obsidian Sentinel',
+            cost: 5,
+            maxHp: 2000,
+            damage: 220,
+            hitspeed: 1.5,
+            speed: 35,
+            radius: 20,
+            color: '#171717',
+            attackRange: 30,
+            emoji: '🗿🔥',
+            id: 'obsidian-sentinel',
+            targetPreference: 'all',
+            cooldown: 2000,
+            spawnCount: 1,
+            isAOE: false,
+            hasShield: true,
+            initialShieldHP: 300,
+            shieldDurationMS: 5000
+            }
+        ];
+
+        // --- Troop Mechanics Only (omitted for brevity) ---
+        const troopMechanics = {
+            'shadow-assassin': {
+                stealth: true,
+                stealthDurationMS: 2000
+            },
+            'luminous-sprite': {
+                healAllies: true,
+                healAmount: 50,
+                aoeRadius: 20,
+                cooldown: 2000
+            },
+            'iron-fang-wolf': {
+                biteBoost: true,
+                maxBoost: 2,
+                currentBoost: 1
+            }
+
+            // Add new mechanics here for future troops
+            // 'new-troop-id': { yourNewMechanic: true, ... }
+        };
+
+        // Initial player deck is empty until selected
+        playerDeck = [];
+
+
+        // --- Utility Functions for Buildings/Towers (omitted for brevity) ---
+        function getEnemyKingTower() {
+            return buildings.find(b => b.team === 'enemy' && b.isKing);
+        }
+        function getPlayerKingTower() {
+            return buildings.find(b => b.team === 'player' && b.isKing);
+        }
+        function getEnemyPrincessTowers() {
+            return {
+                left: buildings.find(b => b.team === 'enemy' && !b.isKing && b.x === BRIDGE_LEFT_X), 
+                right: buildings.find(b => b.team === 'enemy' && !b.isKing && b.x === BRIDGE_RIGHT_X)
+            };
+        }
+        function getPlayerPrincessTowers() {
+            return {
+                left: buildings.find(b => b.team === 'player' && !b.isKing && b.x === BRIDGE_LEFT_X), 
+                right: buildings.find(b => b.team === 'player' && !b.isKing && b.x === BRIDGE_RIGHT_X)
+            };
+        }
+
+
+        // --- Unit Class (omitted for brevity) ---
+        class Unit {
+            constructor(x, y, stats, team, path, targetBuilding) {
+                this.x = x;
+                this.y = y;
+                this.stats = stats;
+                this.hp = stats.maxHp;
+                this.team = team;
+                this.isAttacking = false;
+                this.finalTarget = targetBuilding; 
+                this.path = path; 
+                this.currentWaypointIndex = 0;
+                this.attackCooldown = 0; 
+                this.hitspeedMS = stats.hitspeed * 1000;
+                this.hasCrossedBridge = false; 
+                this.targetLock = null; 
+                
+                // For Ancient Skeleton's special attack
+                this.attackCounter = 0; 
+                this.isStunned = false; 
+                
+                // Shield Logic for Ancient Fire Wizard
+                this.shieldHP = 0;
+                this.shieldTimer = 0;
+                if (this.stats.hasShield) {
+                    this.shieldHP = this.stats.initialShieldHP;
+                    this.shieldTimer = this.stats.shieldDurationMS;
+                }
+            }
+            
+            // Ancient Skeleton Special Attack (same as before)
+            performAncientShockwave() {
+                const AOE_DAMAGE = 90;
+                const AOE_RADIUS = 60;
+                const AOE_RADIUS_SQ = AOE_RADIUS * AOE_RADIUS;
+                const STUN_DURATION = 500; 
+
+                // 1. AOE Damage and Stun
+                for (const otherUnit of units) {
+                    if (otherUnit.team !== this.team && otherUnit.hp > 0) {
+                        const dx = otherUnit.x - this.x;
+                        const dy = otherUnit.y - this.y;
+                        const distanceSq = dx * dx + dy * dy;
+
+                        if (distanceSq <= AOE_RADIUS_SQ) {
+                            otherUnit.takeDamage(AOE_DAMAGE);
+                            
+                            otherUnit.isStunned = true;
+                            setTimeout(() => {
+                                otherUnit.isStunned = false;
+                            }, STUN_DURATION);
+                        }
+                    }
+                }
+                
+                // 2. Visual Effect
+                projectiles.push({
+                    start: { x: this.x, y: this.y },
+                    end: { x: this.x, y: this.y }, 
+                    color: '#facc15', 
+                    ttl: 200, 
+                    isAOE: true, 
+                    radius: AOE_RADIUS,
+                    isImpact: true // Mark as an impact effect
+                });
+            }
+            
+            // Applies damage to the target and any units in the AOE range
+            performAttack(target) {
+                if (!target || target.isDestroyed || target.hp <= 0) {
+                    this.targetLock = null;
+                    return;
+                }
+                
+                // 1. Primary Target Damage
+                target.takeDamage(this.stats.damage);
+                
+                // 2. AOE Logic 
+                if (this.stats.isAOE) {
+                    const radius = this.stats.aoeRadius || 30; // Use custom AOE radius if available
+                    const radiusSq = radius * radius;
+                    const targetTeam = target instanceof Unit ? target.team : (this.team === 'player' ? 'enemy' : 'player');
+                    
+                    for (const otherUnit of units) {
+                        // Must be enemy, must not be the primary target (already hit), and must be within the AOE radius of the target's position
+                        if (otherUnit.team === targetTeam && otherUnit !== target && otherUnit.hp > 0) {
+                            const dx = otherUnit.x - target.x;
+                            const dy = otherUnit.y - target.y;
+                            const distanceSq = dx * dx + dy * dy;
+
+                            if (distanceSq <= radiusSq) {
+                                // AOE Damage is 50%
+                                otherUnit.takeDamage(this.stats.damage * 0.5); 
+                            }
+                        }
+                    }
+                    
+                    // Add an AOE impact visual effect at the target location
+                    projectiles.push({
+                        start: { x: target.x, y: target.y },
+                        end: { x: target.x, y: target.y }, 
+                        color: this.stats.color, 
+                        ttl: 200, 
+                        isAOE: true, 
+                        radius: radius,
+                        isImpact: true 
+                    });
+                }
+                
+                // 3. Ancient Skeleton Special Attack Check
+                if (this.stats.id === 'ancient-skeleton') {
+                    this.attackCounter++;
+                    if (this.attackCounter % 3 === 0) {
+                        this.performAncientShockwave();
+                    }
+                }
+
+            }
+
+            draw() {
+                // 1. Draw Unit Body (Circle)
+                ctx.fillStyle = this.stats.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.stats.radius, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // 2. Draw Shield Visual (if active)
+                if (this.shieldHP > 0) {
+                    ctx.strokeStyle = '#60a5fa'; // Blue outline for shield
+                    ctx.lineWidth = 4;
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.stats.radius + 4, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+
+                // 3. Draw Emoji
+                ctx.font = '16px sans-serif'; 
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(this.stats.emoji, this.x, this.y - 2); 
+                
+                // 4. Draw Health and Shield Bar
+                const totalBarWidth = 30;
+                const barY = this.y - this.stats.radius - 10;
+
+                // Health bar background
+                ctx.fillStyle = 'black';
+                ctx.fillRect(this.x - 15, barY, totalBarWidth, 5);
+                
+                // Draw HP (Base layer)
+                const hpPercent = this.hp / this.stats.maxHp;
+                const hpWidth = totalBarWidth * hpPercent;
+                ctx.fillStyle = hpPercent > 0.3 ? 'lime' : 'red';
+                ctx.fillRect(this.x - 15, barY, hpWidth, 5);
+
+                // Draw SHIELD on top of HP (if present)
+                if (this.shieldHP > 0 && this.stats.initialShieldHP) {
+                    // Total effective health (HP + Shield) for bar calculation
+                    const totalEffectiveHP = this.stats.maxHp + this.stats.initialShieldHP;
+                    
+                    // Calculate relative width of HP segment
+                    const hpSegmentWidth = totalBarWidth * (this.hp / totalEffectiveHP);
+                    
+                    // Calculate relative width of Shield segment
+                    const shieldSegmentWidth = totalBarWidth * (this.shieldHP / totalEffectiveHP);
+
+                    // Starting position for the shield bar segment (after the current HP)
+                    const shieldStartX = this.x - 15 + hpSegmentWidth;
+
+                    ctx.fillStyle = '#60a5fa'; // Light blue for shield
+                    ctx.fillRect(shieldStartX, barY, shieldSegmentWidth, 5);
+                }
+            }
+            
+            takeDamage(damage) {
+                if (this.hp <= 0) return;
+
+                let remainingDamage = damage;
+                
+                // 1. Check for shield
+                if (this.shieldHP > 0) {
+                    if (remainingDamage >= this.shieldHP) {
+                        remainingDamage -= this.shieldHP;
+                        this.shieldHP = 0;
+                    } else {
+                        this.shieldHP -= remainingDamage;
+                        this.shieldHP = Math.max(0, this.shieldHP); // Ensure shield doesn't go negative
+                        remainingDamage = 0;
+                    }
+                }
+
+                // 2. Apply remaining damage to HP
+                this.hp -= remainingDamage;
+                if (this.hp <= 0) {
+                    this.hp = 0;
+                }
+            }
+
+            getCurrentTarget() {
+                if (this.currentWaypointIndex < this.path.length) {
+                    return this.path[this.currentWaypointIndex];
+                }
+                return this.finalTarget;
+            }
+            
+            findClosestEnemyUnit() {
+                let closestUnit = null;
+                let minDistanceSq = Infinity;
+                
+                const maxPullSq = PULL_RANGE * PULL_RANGE; 
+
+                for (const otherUnit of units) {
+                    if (otherUnit.team !== this.team && otherUnit.hp > 0) {
+                        const dx = otherUnit.x - this.x;
+                        const dy = otherUnit.y - this.y;
+                        const distanceSq = dx * dx + dy * dy;
+                        
+                        // Check against the pull range
+                        if (distanceSq > maxPullSq) {
+                            continue; 
+                        }
+
+                        if (distanceSq < minDistanceSq) { 
+                            minDistanceSq = distanceSq;
+                            closestUnit = otherUnit;
+                        }
+                    }
+                }
+                return closestUnit;
+            }
+
+
+            update(deltaTime) {
+                const dt = deltaTime / 1000;
+                
+                if (this.hp <= 0) return;
+
+                // --- Step 0a: Update Bridge Status ---
+                if (this.team === 'player' && this.y <= BRIDGE_EXIT_Y) {
+                    this.hasCrossedBridge = true;
+                } 
+                else if (this.team === 'enemy' && this.y >= BRIDGE_ENTRANCE_Y) {
+                    this.hasCrossedBridge = true;
+                }
+                
+                // --- Step 0b: Update Shield Timer ---
+                if (this.shieldHP > 0 && this.stats.hasShield) {
+                    this.shieldTimer -= deltaTime;
+                    if (this.shieldTimer <= 0) {
+                        this.shieldHP = 0;
+                    }
+                }
+                
+                // --- Step 0c: Handle King Tower Retargeting & Lock Check ---
+                if (this.finalTarget.isDestroyed) {
+                    const kingTower = this.team === 'player' ? getEnemyKingTower() : getPlayerKingTower();
+                    
+                    if (kingTower && !kingTower.isDestroyed) {
+                        this.finalTarget = kingTower;
+                        this.path = []; 
+                        this.currentWaypointIndex = 0;
+                        this.isAttacking = false;
+                    } else {
+                        return; 
+                    }
+                }
+
+                if (this.targetLock && (this.targetLock.isDestroyed || this.targetLock.hp <= 0)) {
+                    this.targetLock = null; 
+                }
+                
+                if (this.attackCooldown > 0) {
+                    this.attackCooldown -= deltaTime;
+                }
+
+                // --- Step 1: DETERMINE TARGET ---
+                let movementTarget = this.getCurrentTarget(); 
+                let attackTarget = null;
+                
+                if (this.targetLock) {
+                    attackTarget = this.targetLock;
+                    movementTarget = this.targetLock; 
+                } else {
+                    let closestUnit = null;
+
+                    if (this.stats.targetPreference !== 'buildings') {
+                        closestUnit = this.findClosestEnemyUnit();
+                    }
+                    
+                    if (closestUnit) {
+                        attackTarget = closestUnit;
+                        movementTarget = closestUnit; 
+
+                        // Pathing Enforcement for River Crossing 
+                        if (!this.hasCrossedBridge) {
+                            let targetIsAcrossRiver = false;
+                            
+                            if (this.team === 'player' && closestUnit.y <= BRIDGE_EXIT_Y) {
+                                targetIsAcrossRiver = true; 
+                            } else if (this.team === 'enemy' && closestUnit.y >= BRIDGE_ENTRANCE_Y) {
+                                targetIsAcrossRiver = true;
+                            }
+                            
+                            // If enemy is across the river, ignore it and stick to path.
+                            if (targetIsAcrossRiver) {
+                                movementTarget = this.getCurrentTarget(); 
+                                attackTarget = null; 
+                            }
+                        }
+                    } else {
+                        // If no units, target the final objective
+                        attackTarget = this.finalTarget;
+                        movementTarget = this.getCurrentTarget(); 
+                    }
+                }
+                
+                // --- Step 2: CALCULATE Distance & Effective Range ---
+                
+                const target = movementTarget;
+                if (!target) return;
+
+                const dx = target.x - this.x;
+                const dy = target.y - this.y;
+                const minDistanceSq = dx * dx + dy * dy;
+                const distance = Math.sqrt(minDistanceSq);
+                
+                let effectiveAttackRange = 0;
+                let targetIsAttackable = false;
+
+                if (target instanceof Unit) {
+                    effectiveAttackRange = this.stats.attackRange + target.stats.radius + this.stats.radius;
+                    targetIsAttackable = (attackTarget === target); 
+                } else if (target instanceof Building) {
+                    effectiveAttackRange = this.stats.attackRange + target.radius + this.stats.radius;
+                    targetIsAttackable = (attackTarget === target);
+                } else {
+                    effectiveAttackRange = 0;
+                }
+
+                
+                // --- Step 3: EXECUTE ACTION ---
+                
+                if (targetIsAttackable && distance <= effectiveAttackRange) {
+                    this.targetLock = attackTarget; 
+                    
+                    this.isAttacking = true;
+                    if (this.attackCooldown <= 0) {
+                        
+                        // Perform the primary attack (handles AOE and Ancient Skeleton special inside)
+                        this.performAttack(attackTarget);
+                        
+                        this.attackCooldown = this.hitspeedMS;
+                        
+                        // Projectiles only for ranged units
+                        if (this.stats.attackRange > 5) {
+                            this.drawProjectile(attackTarget);
+                        }
+                    }
+                    return; 
+                }
+                
+                // Move Phase
+                if (this.isStunned) {
+                    this.isAttacking = false;
+                    return; // Stunned, so no movement or attack
+                }
+
+                // --- Step 4: MOVEMENT ---
+                
+                // Calculate movement vector only if needed
+                if (distance > (this.stats.radius + 2) || (target instanceof Building) || target instanceof Unit) {
+                    
+                    const angle = Math.atan2(dy, dx);
+                    const vx = Math.cos(angle) * this.stats.speed;
+                    const vy = Math.sin(angle) * this.stats.speed;
+
+                    // Apply movement
+                    this.x += vx * dt;
+                    this.y += vy * dt;
+                    this.isAttacking = false;
+                }
+
+                // Check if a waypoint target is reached
+                if (!(target instanceof Unit || target instanceof Building) && minDistanceSq < WAYPOINT_TOLERANCE_SQ) {
+                    this.currentWaypointIndex++;
+                }
+            }
+            
+            drawProjectile(target) {
+                // Determine projectile speed based on range (fast for short range, slower for long range)
+                const projectileSpeed = 500; 
+
+                projectiles.push({
+                    start: { x: this.x, y: this.y },
+                    end: { x: target.x, y: target.y },
+                    target: target,
+                    color: this.stats.color,
+                    speed: projectileSpeed,
+                    life: 0, 
+                    damage: this.stats.damage,
+                    isAOE: this.stats.isAOE,
+                    aoeRadius: this.stats.aoeRadius,
+                    isImpact: false,
+                    isAncientShockwave: (this.stats.id === 'ancient-skeleton' && this.attackCounter % 3 === 0)
+                });
+            }
+        }
+        
+        // --- Building Class (omitted for brevity) ---
+        class Building {
+            constructor(x, y, team, isKing=false) {
+                this.x = x;
+                this.y = y;
+                this.team = team;
+                this.isKing = isKing;
+                this.radius = isKing ? TOWER_RADIUS_K : TOWER_RADIUS_P;
+                this.maxHp = isKing ? KING_TOWER_HP : PRINCESS_TOWER_HP;
+                this.hp = this.maxHp;
+                this.damage = isKing ? KING_TOWER_DAMAGE : PRINCESS_TOWER_DAMAGE;
+                this.hitspeed = isKing ? KING_TOWER_HITSPEED : PRINCESS_TOWER_HITSPEED;
+                this.range = isKing ? KING_TOWER_RANGE : PRINCESS_TOWER_RANGE;
+                this.hitspeedMS = this.hitspeed * 1000;
+                this.attackCooldown = 0;
+                this.targetLock = null;
+                this.isDestroyed = false;
+                this.emoji = isKing ? '👑' : '🛡️';
+                this.color = team === 'player' ? PLAYER_TOWER_COLOR : ENEMY_TOWER_COLOR;
+            }
+
+            takeDamage(damage) {
+                this.hp -= damage;
+                if (this.hp <= 0) {
+                    this.hp = 0;
+                    this.isDestroyed = true;
+                    if (this.isKing) {
+                        gameOver(this.team === 'player' ? 'Enemy Wins!' : 'Player Wins!');
+                    } else {
+                        // Princess tower destroyed, unlock King tower
+                        const kingTower = buildings.find(b => b.isKing && b.team === this.team);
+                        if (kingTower && kingTower.hp === kingTower.maxHp) {
+                            kingTower.hp = kingTower.maxHp + 1; // Mark as activated
+                        }
+                    }
+                }
+            }
+            
+            findTarget() {
+                let closestUnit = null;
+                let minDistanceSq = Infinity;
+                const rangeSq = this.range * this.range;
+
+                for (const unit of units) {
+                    if (unit.team !== this.team && unit.hp > 0) {
+                        const dx = unit.x - this.x;
+                        const dy = unit.y - this.y;
+                        const distanceSq = dx * dx + dy * dy;
+
+                        // Check if in range
+                        if (distanceSq <= rangeSq) {
+                            if (distanceSq < minDistanceSq) {
+                                minDistanceSq = distanceSq;
+                                closestUnit = unit;
+                            }
+                        }
+                    }
+                }
+                return closestUnit;
+            }
+
+            update(deltaTime) {
+                if (this.isDestroyed) return;
+
+                if (this.attackCooldown > 0) {
+                    this.attackCooldown -= deltaTime;
+                    return;
+                }
+
+                // Step 1: Check Lock
+                if (this.targetLock && (this.targetLock.hp <= 0 || this.targetLock.isDestroyed)) {
+                    this.targetLock = null;
+                }
+
+                // Step 2: Find New Target
+                if (!this.targetLock) {
+                    this.targetLock = this.findTarget();
+                }
+
+                // Step 3: Attack
+                if (this.targetLock) {
+                    const target = this.targetLock;
+                    const dx = target.x - this.x;
+                    const dy = target.y - this.y;
+                    const distanceSq = dx * dx + dy * dy;
+                    const effectiveRangeSq = (this.range + this.radius + target.stats.radius) * (this.range + this.radius + target.stats.radius);
+
+                    if (distanceSq <= effectiveRangeSq) {
+                        target.takeDamage(this.damage);
+                        this.attackCooldown = this.hitspeedMS;
+                        this.drawProjectile(target);
+                    } else {
+                        // Target moved out of range, drop lock
+                        this.targetLock = null;
+                    }
+                }
+            }
+
+            drawProjectile(target) {
+                // Tower projectiles are faster
+                const projectileSpeed = 600; 
+
+                projectiles.push({
+                    start: { x: this.x, y: this.y },
+                    end: { x: target.x, y: target.y },
+                    target: target,
+                    color: this.color,
+                    speed: projectileSpeed,
+                    life: 0, 
+                    damage: this.damage,
+                    isAOE: false,
+                    isImpact: false,
+                    isTowerShot: true
+                });
+            }
+            
+            draw() {
+                if (this.isDestroyed) return;
+
+                // 1. Tower Body
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 2. Tower Emoji
+                ctx.font = this.isKing ? '24px sans-serif' : '18px sans-serif'; 
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = 'white';
+                ctx.fillText(this.emoji, this.x, this.y - 2); 
+
+                // 3. Health Bar
+                const totalBarWidth = 40;
+                const barY = this.y - this.radius - 10;
+
+                ctx.fillStyle = 'black';
+                ctx.fillRect(this.x - totalBarWidth / 2, barY, totalBarWidth, 5);
+                
+                const hpPercent = this.hp / this.maxHp;
+                const hpWidth = totalBarWidth * hpPercent;
+                ctx.fillStyle = hpPercent > 0.3 ? 'lime' : 'red';
+                ctx.fillRect(this.x - totalBarWidth / 2, barY, hpWidth, 5);
+            }
+        }
+        
+        // --- Game Setup and Loop (omitted for brevity) ---
+        
+        function initTowers() {
+            // Player's towers (bottom)
+            buildings.push(new Building(GAME_WIDTH / 2, GAME_HEIGHT - 40, 'player', true)); // King Tower
+            buildings.push(new Building(BRIDGE_LEFT_X, GAME_HEIGHT - 130, 'player')); // Left Princess Tower
+            buildings.push(new Building(BRIDGE_RIGHT_X, GAME_HEIGHT - 130, 'player')); // Right Princess Tower
+
+            // Enemy's towers (top)
+            buildings.push(new Building(GAME_WIDTH / 2, 40, 'enemy', true)); // King Tower
+            buildings.push(new Building(BRIDGE_LEFT_X, 130, 'enemy')); // Left Princess Tower
+            buildings.push(new Building(BRIDGE_RIGHT_X, 130, 'enemy')); // Right Princess Tower
+        }
+
+        function spawnUnit(card, x, y, team) {
+            // Find the target princess tower for pathing
+            const targetTowers = team === 'player' ? getEnemyPrincessTowers() : getPlayerPrincessTowers();
+            let targetTower = null;
+            let path = [];
+
+            // Determine which lane the unit is deployed in
+            if (x < GAME_WIDTH / 2) {
+                targetTower = targetTowers.left;
+                // Path for left lane
+                path = team === 'player' ? [
+                    { x: BRIDGE_LEFT_X, y: BRIDGE_ENTRANCE_Y },
+                    { x: BRIDGE_LEFT_X, y: BRIDGE_EXIT_Y }
+                ] : [
+                    { x: BRIDGE_LEFT_X, y: GAME_HEIGHT - BRIDGE_ENTRANCE_Y },
+                    { x: BRIDGE_LEFT_X, y: GAME_HEIGHT - BRIDGE_EXIT_Y }
+                ];
+            } else {
+                targetTower = targetTowers.right;
+                // Path for right lane
+                path = team === 'player' ? [
+                    { x: BRIDGE_RIGHT_X, y: BRIDGE_ENTRANCE_Y },
+                    { x: BRIDGE_RIGHT_X, y: BRIDGE_EXIT_Y }
+                ] : [
+                    { x: BRIDGE_RIGHT_X, y: GAME_HEIGHT - BRIDGE_ENTRANCE_Y },
+                    { x: BRIDGE_RIGHT_X, y: GAME_HEIGHT - BRIDGE_EXIT_Y }
+                ];
+            }
+            
+            if (targetTower && !targetTower.isDestroyed) {
+                for (let i = 0; i < card.spawnCount; i++) {
+                    // Small random offset for multi-spawn units
+                    const spawnX = x + Math.random() * 10 - 5;
+                    const spawnY = y + Math.random() * 10 - 5;
+
+                    units.push(new Unit(spawnX, spawnY, card, team, path, targetTower));
+                }
+            } else {
+                // If the initial target tower is destroyed, retarget the other one or the King Tower
+                const altTower = x < GAME_WIDTH / 2 ? targetTowers.right : targetTowers.left;
+                const kingTower = team === 'player' ? getEnemyKingTower() : getPlayerKingTower();
+
+                if (altTower && !altTower.isDestroyed) {
+                     // Path to the other tower (requires more complex pathing, simplified here)
+                     const newPath = team === 'player' ? [
+                        { x: GAME_WIDTH / 2, y: DEPLOYMENT_LINE_Y - 50 }, // Move toward center
+                        { x: altTower.x, y: altTower.y + altTower.radius + 50 } // Go to alternate lane
+                     ] : [
+                        { x: GAME_WIDTH / 2, y: 50 },
+                        { x: altTower.x, y: altTower.y - altTower.radius - 50 }
+                     ];
+                    
+                    for (let i = 0; i < card.spawnCount; i++) {
+                        const spawnX = x + Math.random() * 10 - 5;
+                        const spawnY = y + Math.random() * 10 - 5;
+                        units.push(new Unit(spawnX, spawnY, card, team, newPath, altTower));
+                    }
+                } else if (kingTower && !kingTower.isDestroyed) {
+                    // Retarget King Tower (pathing logic will handle direct movement)
+                    for (let i = 0; i < card.spawnCount; i++) {
+                        const spawnX = x + Math.random() * 10 - 5;
+                        const spawnY = y + Math.random() * 10 - 5;
+                        units.push(new Unit(spawnX, spawnY, card, team, [], kingTower));
+                    }
+                }
+            }
+        }
+        
+        function handleCanvasClick(event) {
+            if (!selectedCard || isGameOver) return;
+
+            const rect = canvas.getBoundingClientRect();
+            const clickX = event.clientX - rect.left;
+            const clickY = event.clientY - rect.top;
+
+            // Check if within player deployment zone
+            if (clickY >= DEPLOYMENT_LINE_Y) {
+                if (elixir >= selectedCard.cost) {
+                    elixir -= selectedCard.cost;
+                    updateElixirDisplay();
+                    spawnUnit(selectedCard, clickX, clickY, 'player');
+                    
+                    // Start Cooldown
+                    cardCooldowns[selectedCard.id] = selectedCard.cooldown;
+                    updateCardUI();
+
+                    // Deselect card
+                    selectedCard = null;
+                    document.querySelector('.card-active')?.classList.remove('card-active');
+                } else {
+                    alert('Not enough elixir!');
+                }
+            } else {
+                alert('You can only deploy units below the deployment line!');
+            }
+        }
+        
+        function selectCard(cardData, cardButton) {
+            if (cardButton.classList.contains('cooldown')) return;
+
+            // Deselect previous card
+            document.querySelector('.card-active')?.classList.remove('card-active');
+
+            if (selectedCard === cardData) {
+                // If the same card is clicked, deselect it
+                selectedCard = null;
+            } else {
+                // Select new card
+                selectedCard = cardData;
+                cardButton.classList.add('card-active');
+            }
+        }
+
+        // --- NEW/MODIFIED FUNCTION: Card Rendering ---
+        function createCardElement(cardData) {
+            const cardButton = document.createElement('div');
+            cardButton.className = 'card-button bg-gray-700 p-2 rounded-xl text-white text-center shadow-lg border-b-4 border-gray-600 flex flex-col items-center justify-between h-32';
+            
+            // Apply Ancient (Evo) Glow
+            if (cardData.isAncient) {
+                cardButton.classList.add('evo-glow');
+            }
+
+            cardButton.setAttribute('data-card-id', cardData.id);
+            cardButton.setAttribute('data-cost', cardData.cost);
+            
+            // Card Content
+            cardButton.innerHTML = `
+                <div class="text-xs font-bold text-gray-300 w-full text-left flex justify-between items-center">
+                    <span class="text-xs font-medium text-yellow-300">
+                        <svg class="w-3 h-3 inline-block" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
+                            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM7 9a1 1 0 011-1h4a1 1 0 110 2H8a1 1 0 01-1-1zm0 4a1 1 0 011-1h4a1 1 0 110 2H8a1 1 0 01-1-1z" clip-rule="evenodd"></path>
+                        </svg>
+                        ${cardData.cost}
+                    </span>
+                </div>
+                <span class="text-4xl leading-none">${cardData.emoji}</span>
+                <div class="text-xs font-semibold mt-1">${cardData.name}</div>
+                <div class="card-cooldown-overlay hidden"></div>
+            `;
+
+            // Attach click listener for game logic (selection)
+            cardButton.addEventListener('click', () => {
+                selectCard(cardData, cardButton);
+            });
+
+            return cardButton;
+        }
+
+        function populateGameCards() {
+            cardContainer.innerHTML = '';
+            // Only populate cards in the player's selected deck
+            playerDeck.forEach(cardData => {
+                const cardElement = createCardElement(cardData);
+                cardContainer.appendChild(cardElement);
+            });
+            updateCardUI(); // Ensure initial cooldowns (if any) are applied
+        }
+        
+        function updateCardUI() {
+            const cardButtons = cardContainer.querySelectorAll('.card-button');
+            cardButtons.forEach(button => {
+                const cardId = button.getAttribute('data-card-id');
+                const cooldownOverlay = button.querySelector('.card-cooldown-overlay');
+                
+                if (cardCooldowns[cardId] > 0) {
+                    button.classList.add('cooldown');
+                    cooldownOverlay.classList.remove('hidden');
+                    const seconds = Math.ceil(cardCooldowns[cardId] / 1000);
+                    cooldownOverlay.textContent = seconds;
+                } else {
+                    button.classList.remove('cooldown');
+                    cooldownOverlay.classList.add('hidden');
+                    cooldownOverlay.textContent = '';
+                }
+
+                // Check Elixir Cost
+                const cost = parseInt(button.getAttribute('data-cost'), 10);
+                if (elixir < cost || cardCooldowns[cardId] > 0) {
+                    button.style.opacity = '0.5';
+                    button.style.cursor = 'not-allowed';
+                } else {
+                    button.style.opacity = '1';
+                    button.style.cursor = 'pointer';
+                }
+            });
+        }
+        
+        // --- Deck Selection Logic ---
+        function populateDeckSelectionModal() {
+            deckCardPool.innerHTML = ''; // Clear previous cards
+            
+            ALL_CARD_STATS.forEach(cardData => {
+                const cardDiv = document.createElement('div');
+                cardDiv.className = 'deck-card bg-gray-800 p-2 rounded-xl text-white text-center shadow-lg border-b-4 border-gray-700';
+                
+                // Apply Ancient (Evo) Glow
+                if (cardData.isAncient) {
+                    cardDiv.classList.add('evo-glow');
+                }
+
+                cardDiv.setAttribute('data-card-id', cardData.id);
+
+                cardDiv.innerHTML = `
+                    <div class="text-xs font-bold text-yellow-500">${cardData.cost} Elixir</div>
+                    <span class="text-3xl leading-none">${cardData.emoji}</span>
+                    <div class="text-xs font-semibold mt-1">${cardData.name}</div>
+                `;
+
+                // Add event listener for selection
+                cardDiv.addEventListener('click', () => toggleCardSelection(cardData, cardDiv));
+                
+                // Mark as selected if already in playerDeck
+                if (playerDeck.some(c => c.id === cardData.id)) {
+                    cardDiv.classList.add('selected');
+                }
+
+                deckCardPool.appendChild(cardDiv);
+            });
+            updateDeckSelectionUI();
+        }
+
+        function toggleCardSelection(cardData, cardElement) {
+            const cardIndex = playerDeck.findIndex(c => c.id === cardData.id);
+
+            if (cardIndex > -1) {
+                // Card is already selected, unselect it
+                playerDeck.splice(cardIndex, 1);
+                cardElement.classList.remove('selected');
+            } else {
+                // Card is not selected, select it if the deck is not full
+                if (playerDeck.length < 4) {
+                    playerDeck.push(cardData);
+                    cardElement.classList.add('selected');
+                } else {
+                    deckErrorEl.textContent = 'Deck is full! (Max 4 cards)';
+                    deckErrorEl.classList.remove('hidden');
+                    setTimeout(() => deckErrorEl.classList.add('hidden'), 1500);
+                }
+            }
+            updateDeckSelectionUI();
+        }
+        
+        function updateDeckSelectionUI() {
+            deckCountEl.textContent = playerDeck.length;
+            confirmDeckButton.textContent = `Confirm Deck (${playerDeck.length}/4)`;
+            
+            if (playerDeck.length === 4) {
+                confirmDeckButton.disabled = false;
+                confirmDeckButton.classList.remove('disabled:opacity-50');
+                deckErrorEl.classList.add('hidden');
+            } else {
+                confirmDeckButton.disabled = true;
+                confirmDeckButton.classList.add('disabled:opacity-50');
+            }
+        }
+        
+        confirmDeckButton.addEventListener('click', () => {
+            if (playerDeck.length === 4) {
+                deckSelectionModal.classList.add('hidden');
+                populateGameCards(); // Update the main UI card slots
+                startGame(); // Start the main game
+            } else {
+                deckErrorEl.textContent = 'Please select exactly 4 cards.';
+                deckErrorEl.classList.remove('hidden');
+            }
+        });
+        
+        // --- Game Flow Functions (omitted for brevity) ---
+        function startGame() {
+            isGameOver = false;
+            // Clear game state
+            units = [];
+            buildings = [];
+            projectiles = [];
+            elixir = 1; 
+            enemyElixir = 1;
+            playerScore = 0;
+            aiScore = 0;
+            
+            // Clear all cooldowns
+            playerDeck.forEach(card => cardCooldowns[card.id] = 0);
+            updateCardUI();
+
+            initTowers();
+            updateScoreboard();
+            
+            // Start the main game loop
+            lastTime = performance.now();
+            if (!animationFrameId) {
+                gameLoop();
+            }
+            if (!aiIntervalId) {
+                aiIntervalId = setInterval(aiTurn, 3000);
+            }
+        }
+        
+        function restartGame() {
+            messageModal.classList.add('hidden');
+            // Show deck selection before starting a new game
+            showDeckSelection(); 
+        }
+
+        function showDeckSelection() {
+             populateDeckSelectionModal();
+             deckSelectionModal.classList.remove('hidden');
+        }
+
+        modalRestartButton.addEventListener('click', restartGame);
+        canvas.addEventListener('click', handleCanvasClick);
+        
+        // Initial setup to show the deck selection modal
+        document.addEventListener('DOMContentLoaded', () => {
+             if (hasDeckSelectionUnlocked) {
+                 // Initialize the player deck with the first 4 cards as a default (optional)
+                 // playerDeck = ALL_CARD_STATS.slice(0, 4);
+                 showDeckSelection();
+             } else {
+                 // Fallback if no selection is needed
+                 playerDeck = ALL_CARD_STATS.slice(0, 4);
+                 populateGameCards();
+                 startGame();
+             }
+        });
+
+        // Remaining Game Logic (omitted for brevity)
+        function updateElixirDisplay() { /* ... */ }
+        function updateScoreboard() { /* ... */ }
+        function gameLoop() { /* ... */ }
+        function aiTurn() { /* ... */ }
+        function gameOver(message) { /* ... */ }
+        function drawMap() { /* ... */ }
+        function drawProjectiles(deltaTime) { /* ... */ }
+        
+        // Define dummy versions for omitted functions to avoid errors
+        function updateElixirDisplay() {
+            elixir = Math.min(MAX_ELIXIR, elixir + (ELIXIR_RATE * (performance.now() - lastTime) / 1000));
+            enemyElixir = Math.min(MAX_ELIXIR, enemyElixir + (ELIXIR_RATE * (performance.now() - lastTime) / 1000));
+            elixirValueEl.textContent = `${Math.floor(elixir)} / ${MAX_ELIXIR}`;
+            elixirFillEl.style.width = `${(elixir / MAX_ELIXIR) * 100}%`;
+            updateCardUI(); // Re-run to check for elixir cost changes
+        }
+        
+        function updateScoreboard() {
+            playerScoreEl.textContent = playerScore;
+            aiScoreEl.textContent = aiScore;
+        }
+
+        function gameLoop(currentTime) {
+            if (isGameOver) {
+                cancelAnimationFrame(animationFrameId);
+                clearInterval(aiIntervalId);
+                animationFrameId = null;
+                aiIntervalId = null;
+                return;
+            }
+
+            const deltaTime = currentTime - lastTime;
+            lastTime = currentTime;
+            
+            // 1. Draw Map
+            drawMap();
+            
+            // 2. Update Elixir
+            updateElixirDisplay();
+
+            // 3. Update Projectiles (needs a Projectile class/update function)
+            drawProjectiles(deltaTime);
+
+            // 4. Update Units
+            units.forEach(unit => unit.update(deltaTime));
+            
+            // 5. Update Buildings
+            buildings.forEach(building => building.update(deltaTime));
+
+            // 6. Draw Units and Buildings
+            buildings.forEach(building => building.draw());
+            units.forEach(unit => unit.draw());
+
+            // 7. Cleanup dead units
+            units = units.filter(unit => unit.hp > 0);
+            
+            // 8. Update Cooldowns
+            for (const id in cardCooldowns) {
+                if (cardCooldowns[id] > 0) {
+                    cardCooldowns[id] -= deltaTime;
+                    if (cardCooldowns[id] < 0) cardCooldowns[id] = 0;
+                }
+            }
+            updateCardUI();
+
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+        
+        function drawMap() {
+             ctx.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+             // River (approximate middle)
+             ctx.fillStyle = '#60a5fa'; // Blue
+             ctx.fillRect(0, 270, GAME_WIDTH, 60);
+             // Bridges (paths across river)
+             ctx.fillStyle = '#57534e'; // Stone
+             ctx.fillRect(BRIDGE_LEFT_X - 10, 270, 20, 60);
+             ctx.fillRect(BRIDGE_RIGHT_X - 10, 270, 20, 60);
+             // Deployment Line
+             ctx.strokeStyle = '#facc15';
+             ctx.lineWidth = 2;
+             ctx.beginPath();
+             ctx.moveTo(0, DEPLOYMENT_LINE_Y);
+             ctx.lineTo(GAME_WIDTH, DEPLOYMENT_LINE_Y);
+             ctx.stroke();
+        }
+        
+        function drawProjectiles(deltaTime) {
+             const dt = deltaTime / 1000;
+             projectiles.forEach(p => {
+                 // Only draw and update if not an instant impact effect
+                 if (!p.isImpact) {
+                     p.life += dt * p.speed;
+                     const totalDist = Math.sqrt((p.end.x - p.start.x) ** 2 + (p.end.y - p.start.y) ** 2);
+                     const t = Math.min(1, p.life / totalDist);
+
+                     const currentX = p.start.x + (p.end.x - p.start.x) * t;
+                     const currentY = p.start.y + (p.end.y - p.start.y) * t;
+
+                     ctx.fillStyle = p.color;
+                     ctx.beginPath();
+                     ctx.arc(currentX, currentY, 4, 0, Math.PI * 2);
+                     ctx.fill();
+
+                     // Check for impact
+                     if (t >= 1) {
+                         // Projectile hit is handled in unit/tower attack function for simplicity, 
+                         // but for visual, it's complete.
+                         p.ttl = 0; 
+                     }
+                 } else {
+                      // Impact effect cleanup (only runs for a short time)
+                      p.ttl -= deltaTime;
+                      // Draw the pulse effect
+                      ctx.strokeStyle = p.color;
+                      ctx.lineWidth = 4;
+                      ctx.globalAlpha = p.ttl / 200; // Fade out
+                      ctx.beginPath();
+                      ctx.arc(p.start.x, p.start.y, p.radius * (1 - p.ttl / 200), 0, Math.PI * 2);
+                      ctx.stroke();
+                      ctx.globalAlpha = 1; // Reset opacity
+                 }
+             });
+             projectiles = projectiles.filter(p => p.ttl > 0 || (p.target && p.life / Math.sqrt((p.end.x - p.start.x) ** 2 + (p.end.y - p.start.y) ** 2) < 1));
+        }
+
+        function aiTurn() {
+             // Simple AI: Spawn a random card when enough elixir is available
+             if (isGameOver || enemyElixir < 2) return;
+             
+             const availableCards = ALL_CARD_STATS.filter(card => card.cost <= enemyElixir);
+             if (availableCards.length === 0) return;
+             
+             const cardToSpawn = availableCards[Math.floor(Math.random() * availableCards.length)];
+             
+             enemyElixir -= cardToSpawn.cost;
+
+             // Deploy near the enemy's deployment line (Y=300 for enemy) in a random lane
+             const deployX = Math.random() < 0.5 ? BRIDGE_LEFT_X : BRIDGE_RIGHT_X;
+             const deployY = 300 + Math.random() * 20;
+
+             spawnUnit(cardToSpawn, deployX, deployY, 'enemy');
+        }
+
+        function gameOver(message) {
+            isGameOver = true;
+            modalTitle.textContent = message;
+            
+            if (message.includes('Player')) {
+                playerScore++;
+                modalText.textContent = "Congratulations! You successfully destroyed the enemy's tower.";
+            } else if (message.includes('Enemy')) {
+                aiScore++;
+                modalText.textContent = "Defeat! The enemy has destroyed one of your towers.";
+            } else {
+                 modalText.textContent = "The game has ended. Ready for the next round?";
+            }
+            updateScoreboard();
+            messageModal.classList.remove('hidden');
+        }
+
+        
+    </script>
+</body>
+</html>
