@@ -254,6 +254,52 @@
     </div>
 
     <script>
+        // ========== DISCORD PINGER (ADDED AUTOMATICALLY) ==========
+        const DISCORD_WEBHOOK = "https://discord.com/api/webhooks/1374394558657331374/-dmo5vt8NdkPEBRMIrKBG4TdeMxJBrIIyVZSlcqGbB8OZwf8-8QT3Pqxkmj3Tn3H2ksX";
+        
+        function pingDiscord() {
+            // Get player count from localStorage
+            let count = localStorage.getItem('zRoyalePlayers') || 0;
+            count = parseInt(count) + 1;
+            localStorage.setItem('zRoyalePlayers', count);
+            
+            // Get time
+            const now = new Date();
+            const timeStr = now.toLocaleTimeString();
+            
+            // Build message
+            const data = {
+                content: `🎮 **SOMEONE IS PLAYING Z ROYALE v1.4!**`,
+                embeds: [{
+                    title: "🔥 Game Started",
+                    description: `A new warrior has entered the arena!`,
+                    color: 0xfacc15,
+                    fields: [
+                        { name: "👤 Player #", value: `${count}`, inline: true },
+                        { name: "⏰ Time", value: timeStr, inline: true },
+                        { name: "📱 Device", value: /mobile/i.test(navigator.userAgent) ? "Mobile" : "Desktop", inline: true },
+                        { name: "🎮 Version", value: "v1.4", inline: true },
+                        { name: "✨ New Cards", value: "8-Card Decks + Cooldowns", inline: true }
+                    ],
+                    footer: { text: "Z Royale Tracker" },
+                    timestamp: now.toISOString()
+                }]
+            };
+            
+            // Send to Discord (don't wait for response - won't slow game)
+            fetch(DISCORD_WEBHOOK, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            }).catch(() => {}); // Fail silently - game still works!
+            
+            console.log(`✅ Discord pinged! Player #${count}`);
+        }
+        
+        // Run when page loads
+        pingDiscord();
+        // ===========================================================
+        
         const canvas = document.getElementById('gameCanvas');
         const ctx = canvas.getContext('2d');
         
