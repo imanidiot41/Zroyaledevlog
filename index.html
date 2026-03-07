@@ -254,52 +254,258 @@
     </div>
 
     <script>
-        // ========== DISCORD PINGER (ADDED AUTOMATICALLY) ==========
-        const DISCORD_WEBHOOK = "https://discord.com/api/webhooks/1374394558657331374/-dmo5vt8NdkPEBRMIrKBG4TdeMxJBrIIyVZSlcqGbB8OZwf8-8QT3Pqxkmj3Tn3H2ksX";
+        // =====================================================================
+// SECTION 1: DISCORD PINGER - TRACKS UNIQUE PLAYERS
+// =====================================================================
+
+const DISCORD_WEBHOOK = "https://discord.com/api/webhooks/1374394558657331374/-dmo5vt8NdkPEBRMIrKBG4TdeMxJBrIIyVZSlcqGbB8OZwf8-8QT3Pqxkmj3Tn3H2ksX";
+
+function pingDiscord() {
+    // Generate unique ID for this browser (stays forever)
+    let playerId = localStorage.getItem('zRoyaleUniqueId');
+    if (!playerId) {
+        playerId = 'player_' + Math.random().toString(36).substring(2, 15) + Date.now();
+        localStorage.setItem('zRoyaleUniqueId', playerId);
+    }
+    
+    // Get the SET of unique players (all-time)
+    let uniquePlayers = JSON.parse(localStorage.getItem('zRoyaleUniquePlayers') || '[]');
+    
+    // Check if this player is NEW (never seen before)
+    const isNewPlayer = !uniquePlayers.includes(playerId);
+    
+    // If new player, add to unique list (ONCE EVER!)
+    if (isNewPlayer) {
+        uniquePlayers.push(playerId);
+        localStorage.setItem('zRoyaleUniquePlayers', JSON.stringify(uniquePlayers));
+    }
+    
+    // Track if this session already pinged (so 1 ping per session)
+    const sessionKey = 'zRoyaleSession_' + playerId + '_' + new Date().toDateString();
+    if (localStorage.getItem(sessionKey)) {
+        console.log("Already pinged today from this browser");
+        return; // Skip - already pinged today from this device
+    }
+    localStorage.setItem(sessionKey, 'true');
+    
+    // Get counts
+    const totalUnique = uniquePlayers.length;  // REAL unique players EVER
+    const today = new Date().toDateString();
+    
+    // Track today's active players (different from unique)
+    let todayActive = JSON.parse(localStorage.getItem('zRoyaleTodayActive') || '{}');
+    if (!todayActive[today]) {
+        todayActive[today] = [];
+    }
+    if (!todayActive[today].includes(playerId)) {
+        todayActive[today].push(playerId);
+        localStorage.setItem('zRoyaleTodayActive', JSON.stringify(todayActive));
+    }
+    const todayCount = todayActive[today].length;
+    
+    // Build message
+    const now = new Date();
+    const data = {
+        content: isNewPlayer ? `🎮 **NEW PLAYER DISCOVERED!**` : `🎮 **RETURNING PLAYER**`,
+        embeds: [{
+            title: "🔥 Z Royale Session Started",
+            description: isNewPlayer ? "A brand new warrior joins the battle!" : "A veteran returns to the arena!",
+            color: isNewPlayer ? 0x00ff00 : 0xfacc15,
+            fields: [
+                { name: "👥 Total Unique Players", value: `${totalUnique}`, inline: true },
+                { name: "📅 Active Today", value: `${todayCount}`, inline: true },
+                { name: "⏰ Time", value: now.toLocaleTimeString(), inline: true },
+                { name: "📱 Device", value: /mobile/i.test(navigator.userAgent) ? "📱 Mobile" : "💻 Desktop", inline: true },
+                { name: "🎮 Version", value: "v1.4", inline: true },
+                { name: "🆕 First Time?", value: isNewPlayer ? "✅ YES" : "❌ NO", inline: true }
+            ],
+            footer: { text: "Z Royale Tracker • One ping per device per day" }
+        }]
+    };
+    
+    // Send to Discord
+    fetch(DISCORD_WEBHOOK, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).catch(() => {});
+    
+    console.log(`✅ Discord pinged! Unique: ${totalUnique}, Today: ${todayCount}, New: ${isNewPlayer}`);
+}
+
+// Run when page loads
+pingDiscord();
+
+
+
+
+
+// =====================================================================
+// SECTION 2: REVIEW SYSTEM - 1-5 STARS + MESSAGE
+// =====================================================================
+
+const REVIEW_WEBHOOK = "https://discord.com/api/webhooks/1374394558657331374/-dmo5vt8NdkPEBRMIrKBG4TdeMxJBrIIyVZSlcqGbB8OZwf8-8QT3Pqxkmj3Tn3H2ksX";
+
+// Create review modal HTML
+const reviewModalHTML = `
+    <div id="review-modal" class="fixed inset-0 flex items-center justify-center bg-black bg-opacity-90 z-50 p-4 hidden">
+        <div class="bg-gradient-to-br from-gray-900 to-gray-800 p-6 rounded-2xl shadow-2xl max-w-md w-full border-2 border-yellow-400">
+            <h2 class="text-2xl font-bold text-white mb-4 text-center">⭐ Rate Z Royale ⭐</h2>
+            
+            <!-- Star Rating -->
+            <div class="flex justify-center gap-2 mb-6">
+                <span class="star text-4xl cursor-pointer hover:scale-110 transition" data-rating="1">⭐</span>
+                <span class="star text-4xl cursor-pointer hover:scale-110 transition" data-rating="2">⭐</span>
+                <span class="star text-4xl cursor-pointer hover:scale-110 transition" data-rating="3">⭐</span>
+                <span class="star text-4xl cursor-pointer hover:scale-110 transition" data-rating="4">⭐</span>
+                <span class="star text-4xl cursor-pointer hover:scale-110 transition" data-rating="5">⭐</span>
+            </div>
+            <p id="rating-text" class="text-center text-yellow-400 mb-4">Select stars</p>
+            
+            <!-- Message Input -->
+            <textarea id="review-message" rows="3" class="w-full p-3 bg-gray-700 text-white rounded-lg border border-gray-600 focus:border-yellow-400 focus:outline-none" placeholder="Write your feedback... (optional)"></textarea>
+            
+            <!-- Buttons -->
+            <div class="flex gap-3 mt-4">
+                <button id="submit-review" class="flex-1 bg-yellow-500 hover:bg-yellow-600 text-gray-900 font-bold py-3 px-4 rounded-lg transition">
+                    Send Review 📤
+                </button>
+                <button id="close-review" class="flex-1 bg-gray-700 hover:bg-gray-600 text-white font-bold py-3 px-4 rounded-lg transition">
+                    Later
+                </button>
+            </div>
+        </div>
+    </div>
+`;
+
+// Add review modal to page
+document.body.insertAdjacentHTML('beforeend', reviewModalHTML);
+
+// Star rating logic
+let currentRating = 0;
+const stars = document.querySelectorAll('.star');
+const ratingText = document.getElementById('rating-text');
+const reviewModal = document.getElementById('review-modal');
+
+stars.forEach(star => {
+    star.addEventListener('click', () => {
+        currentRating = parseInt(star.dataset.rating);
         
-        function pingDiscord() {
-            // Get player count from localStorage
-            let count = localStorage.getItem('zRoyalePlayers') || 0;
-            count = parseInt(count) + 1;
-            localStorage.setItem('zRoyalePlayers', count);
-            
-            // Get time
-            const now = new Date();
-            const timeStr = now.toLocaleTimeString();
-            
-            // Build message
-            const data = {
-                content: `🎮 **SOMEONE IS PLAYING Z ROYALE v1.4!**`,
-                embeds: [{
-                    title: "🔥 Game Started",
-                    description: `A new warrior has entered the arena!`,
-                    color: 0xfacc15,
-                    fields: [
-                        { name: "👤 Player #", value: `${count}`, inline: true },
-                        { name: "⏰ Time", value: timeStr, inline: true },
-                        { name: "📱 Device", value: /mobile/i.test(navigator.userAgent) ? "Mobile" : "Desktop", inline: true },
-                        { name: "🎮 Version", value: "v1.4", inline: true },
-                        { name: "✨ New Cards", value: "8-Card Decks + Cooldowns", inline: true }
-                    ],
-                    footer: { text: "Z Royale Tracker" },
-                    timestamp: now.toISOString()
-                }]
-            };
-            
-            // Send to Discord (don't wait for response - won't slow game)
-            fetch(DISCORD_WEBHOOK, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(data)
-            }).catch(() => {}); // Fail silently - game still works!
-            
-            console.log(`✅ Discord pinged! Player #${count}`);
-        }
+        // Update star colors
+        stars.forEach((s, index) => {
+            if (index < currentRating) {
+                s.style.opacity = '1';
+                s.style.transform = 'scale(1.1)';
+            } else {
+                s.style.opacity = '0.5';
+                s.style.transform = 'scale(1)';
+            }
+        });
         
-        // Run when page loads
-        pingDiscord();
-        // ===========================================================
+        // Update text
+        const messages = ['Poor', 'Okay', 'Good', 'Great', 'Excellent!'];
+        ratingText.textContent = messages[currentRating - 1];
+    });
+});
+
+// Submit review
+document.getElementById('submit-review').addEventListener('click', () => {
+    if (currentRating === 0) {
+        alert('Please select a rating!');
+        return;
+    }
+    
+    const message = document.getElementById('review-message').value;
+    const uniquePlayers = JSON.parse(localStorage.getItem('zRoyaleUniquePlayers') || '[]');
+    const playerNumber = uniquePlayers.length;
+    
+    // Send to Discord
+    const reviewData = {
+        content: `⭐ **NEW REVIEW!** ⭐`,
+        embeds: [{
+            title: `Rating: ${currentRating}/5 ${'⭐'.repeat(currentRating)}`,
+            description: message || "*(no comment)*",
+            color: currentRating >= 4 ? 0x00ff00 : currentRating >= 3 ? 0xfacc15 : 0xff0000,
+            fields: [
+                { name: "Player #", value: `${playerNumber}`, inline: true },
+                { name: "Time", value: new Date().toLocaleTimeString(), inline: true }
+            ],
+            footer: { text: "Z Royale Feedback" }
+        }]
+    };
+    
+    fetch(REVIEW_WEBHOOK, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(reviewData)
+    })
+    .then(() => {
+        alert('Thanks for your feedback! 🙏');
+        reviewModal.classList.add('hidden');
         
+        // Reset stars
+        currentRating = 0;
+        stars.forEach(s => {
+            s.style.opacity = '1';
+            s.style.transform = 'scale(1)';
+        });
+        ratingText.textContent = 'Select stars';
+        document.getElementById('review-message').value = '';
+    })
+    .catch(() => alert('Failed to send. Try again!'));
+});
+
+// Close review
+document.getElementById('close-review').addEventListener('click', () => {
+    reviewModal.classList.add('hidden');
+    
+    // Reset stars
+    currentRating = 0;
+    stars.forEach(s => {
+        s.style.opacity = '1';
+        s.style.transform = 'scale(1)';
+    });
+    ratingText.textContent = 'Select stars';
+    document.getElementById('review-message').value = '';
+});
+
+
+
+
+
+// =====================================================================
+// SECTION 3: SHOW REVIEW AFTER 2 GAMES
+// =====================================================================
+
+let gamesPlayed = 0;
+
+// Store original gameOver function
+const originalGameOver = window.gameOver;
+
+// Override gameOver to track games
+window.gameOver = function(message) {
+    // Call original gameOver
+    originalGameOver(message);
+    
+    // Increment games played
+    gamesPlayed++;
+    
+    // Show review after 2 games
+    if (gamesPlayed === 2) {
+        setTimeout(() => {
+            reviewModal.classList.remove('hidden');
+        }, 2000);
+    }
+};
+
+
+
+
+
+// =====================================================================
+// YOUR EXISTING GAME CODE CONTINUES BELOW...
+// =====================================================================
+// ALL your original game code stays EXACTLY the same after this!
         const canvas = document.getElementById('gameCanvas');
         const ctx = canvas.getContext('2d');
         
